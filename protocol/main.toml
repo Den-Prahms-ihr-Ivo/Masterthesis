@@ -1,35 +1,35 @@
-# Main-run template. Fill this after the pilot and record the freeze date and
-# code commit. The zero counts below are placeholders, not a runnable design.
+# Main run, frozen 2026-11-27 (tag protocol-frozen). Values come from the pilot
+# (tag run-pilot-1) and the calibration; reasons in NOTES.md, 2026-11-20 and 2026-11-26.
 # load_protocol(..., require_frozen=True) rejects an empty date, missing counts
 # and missing calibrated values required by the selected cells.
 
 name = "main"
-date = ""
+date = "2026-11-27"
 root_seed = 20261201 # Chosen in advance; keep this separate from pilot draws.
 
 horizon = 15
 size_classes = [20, 40, 80]
 cells = ["main", "rq2", "robustness", "undersupplied"]
 
-n_instances_secondary = 0
-n_sequences = 0
+n_instances_secondary = 769  # robustness and under-supplied: same as main n = 40
+n_sequences = 1              # N_Q per instance and profile; the instance is the unit
 
 lam = 2
 alpha = "1"
 lam_grid = [1, 4]
 alpha_grid = ["1/2", "2"]
 
-# Set the required calibration values after the pilot. The optional values
-# can stay absent when their documented defaults are intended:
-# robustness_scale = 0      # needed by "robustness"
-# workforce_factor = 0.0    # needed by "undersupplied"
-# rq2_background_scale = 0  # optional: left out -> k = n/20
-# sensitivity_instances = 0 # optional: left out -> all main n = 40 instances
+# Calibrated 2026-11-20 (results/pilot-calibration, NOTES.md):
+robustness_scale = 3      # independent targeting, judged-rate rule (DESIGN 13.5)
+workforce_factor = 0.55   # largest tested phi with >= 80 % positive shortfall
+# Left out on purpose, so the documented defaults apply:
+# rq2_background_scale -> k = n/20 = 2 (DESIGN 13.6, no calibration target)
+# sensitivity_instances -> all main n = 40 instances (exposé §4.5)
 
-[n_instances]
-20 = 0
-40 = 0
-80 = 0
+[n_instances]        # N_I from plan_precision on the pilot (set by H1)
+20 = 769
+40 = 769
+80 = 806
 
 [solver]
 time_limit = 600.0

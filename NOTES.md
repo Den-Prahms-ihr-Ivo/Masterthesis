@@ -261,3 +261,75 @@ background steps were non-inert, 1 skipped.
   for it to be calibrated and recorded but names no target, so it is fixed at the
   default; diagnostic: 200 of 259 judged background steps non-inert, 1 skipped.
   (Not to be confused with the robustness scale k = 3 above.)
+
+**Worker count W = 16 (open choice 13.13), decided 2026-11-26 from the benchmark (shard 0/10).**
+Certified through T = 15: 26 of 26 jobs with both 16 and 8 workers. Mean seconds per solve
+(16 vs 8 workers): n = 20 0.21 vs 0.13, n = 40 0.35 vs 0.21, n = 80 0.82 vs 0.58; longest
+solve <…> s, far below the 600 s limit. 16 workers on 8 physical cores slow each solve by
+1.4–1.7× but give about 20–40 % more throughput. By the decision rule (16 unless certification
+is clearly lower), W = 16 for the pilot and the main run.
+
+## 2026-11-26 Worker count, pilot results and main-run decisions
+
+**Worker count W = 16 (open choice 13.13).**
+Benchmark on the CCX43 (AMD EPYC-Milan, 16 vCPUs = 8 physical cores), every
+tenth pilot job, run once with 16 and once with 8 workers. All 26 jobs were
+certified through T = 15 with both. Mean seconds per solve, 16 vs 8 workers:
+n = 20 0.21 vs 0.13, n = 40 0.35 vs 0.21, n = 80 0.82 vs 0.58. Each solve is
+1.4 to 1.7 times slower with 16, but 16 workers still get about 20 to 40 %
+more done per hour, and the solves are far below the 600 s limit. My rule was
+"16 unless certification is clearly lower", so W = 16 for pilot and main run.
+
+**Pilot run (tag run-pilot-1, 2026-11-26).**
+
+- The pilot settings above are out of date: the pilot ran with 20 instances
+  per size class and 10 for each secondary cell, 260 jobs.
+- 260 of 260 jobs done, 0 failed. Manifest: AMD EPYC-Milan, 16 workers,
+  SCIP 10.0.2, PySCIPOpt 6.3.0, Python 3.12.3.
+- The manifest says git_clean = false. The only cause was an empty text file
+  I created on the server by accident while noting runtimes. No code was changed.
+  It is deleted before the main run.
+- Certified through T = 15: 100 % at every size class (80, 100 and 80 sequences).
+- Mean seconds per solve by stage: at most 0.5 s at n = 40 and 2.0 s at
+  n = 80 (MaxTieBreak); far below 600 s.
+- Under-supplied cell (phi = 0.55): all 10 instances accepted, none replaced,
+  S0 certified for all. Unavoidable shortfall at the start (Lambda\*\_0):
+  0, 0, 0, 3, 3, 5, 16, 17, 23, 26, so 7 of 10 are positive. Calibration had
+  95 % on 20 other candidates; phi stays as calibrated, and the distribution
+  is reported as the exposé asks.
+- I did not look at h1.csv, h2.csv or h3.csv before the freeze. The pilot is
+  only used for runtimes and spread, never for the direction or size of effects.
+
+**Required instances per size class (plan_precision.py):**
+N_I = 769 (n = 20), 769 (n = 40), 806 (n = 80). Set by H1 at every size.
+
+- H1 quality gap always gives exactly 769. QL optimises quality first, so its
+  quality gap is 0 in every instance. The paired difference SF - QL is then just
+  SF's gap, and the pooled SD is SF's SD divided by the square root of 2. The
+  rule then always gives 2 x 385 = 769. This is the exposé's rule applied as
+  written, not a bug.
+- H3 gives N_I = 1. The pooled SD of the two arms' accumulated quality after
+  restoration is large, because the quality level differs a lot between
+  instances (bigger instances, more quality). That makes the target half-width
+  wide. I keep the rule as decided before the pilot (open choice 13.8) and do
+  not change it after seeing the numbers. It does not matter for the plan: H1
+  needs far more instances. Using the SD of D itself would give 385, also below 769. For H3 I report the precision actually achieved.
+- Adequacy rule: every certified share is 100 %, and the projected cost is far
+  below the budget, so all three size classes enter the primary analysis.
+
+**Secondary cells: 769 instances each (robustness and under-supplied).**
+The exposé does not size them; it only says that under-supplied uses the same
+number as robustness. The robustness cell repeats the n = 40 contrasts, so I
+give it the same number as main n = 40 (769), which gives comparable
+precision. Extra cost about 30 core-hours.
+
+**Budget.** plan_precision projects 307 core-hours of 1,000 (with 10 secondary
+instances); with 769 secondary instances about 340. Measured at 16 workers,
+so wall time about 340 / 16 = 21 hours, plus making the instances.
+
+**Main protocol (protocol/main.toml) filled in and dated 2026-11-27:**
+size classes 20, 40, 80; all four cells; N_I 769 / 769 / 806; 1 sequence per
+instance and profile; 769 secondary instances; robustness_scale 3;
+workforce_factor 0.55; RQ2 background k = 2 (left out, default); solver
+settings identical to the pilot (600 s, 600 s, seed 0, 1 thread, retry 2.0);
+root seed 20261201, never used before.

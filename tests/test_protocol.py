@@ -24,6 +24,10 @@ from repair.protocol import InstanceJob
 PROTOCOL_DIR = Path(__file__).parents[1] / "protocol"
 PILOT = PROTOCOL_DIR / "pilot.toml"
 MAIN = PROTOCOL_DIR / "main.toml"
+# The unfilled main-run template as it was before the freeze (2026-11-27). The
+# freeze checks of load_protocol are tested on copies of it; the real main.toml
+# is frozen now and is checked by test_frozen_main_toml.
+TEMPLATE = Path(__file__).parent / "main_template.toml"
 
 
 # Derive_seed
@@ -184,10 +188,10 @@ FILLS = {
 
 
 def _filled_main(tmp_path, skip=None, extra=()):
-    """A copy of main.toml in tmp_path with every gap filled except `skip`,
+    """A copy of the template in tmp_path with every gap filled except `skip`,
     then the (old, new) replacements in `extra`.
     """
-    text = MAIN.read_text()
+    text = TEMPLATE.read_text()
     for name, (old, new) in FILLS.items():
         assert old in text, f"main.toml no longer contains {old!r}"
         if name != skip:
@@ -202,10 +206,28 @@ def _filled_main(tmp_path, skip=None, extra=()):
 
 def test_require_frozen_rejects_unfilled_main():
     """The template itself is not frozen."""
-    protocol.load_protocol(MAIN)  # loading without the check works
+    protocol.load_protocol(TEMPLATE)  # loading without the check works
 
     with pytest.raises(ValueError):
-        protocol.load_protocol(MAIN, require_frozen=True)
+        protocol.load_protocol(TEMPLATE, require_frozen=True)
+
+
+def test_frozen_main_toml():
+    """Gate M4: protocol/main.toml loads as frozen, with the values decided after the
+    pilot (NOTES.md 2026-11-26) and the pilot's solver settings."""
+    main = protocol.load_protocol(MAIN, require_frozen=True)
+    pilot = protocol.load_protocol(PILOT)
+
+    assert main.date == "2026-11-27"
+    assert main.root_seed == 20261201 != pilot.root_seed
+    assert main.size_classes == (20, 40, 80)
+    assert main.cells == ("main", "rq2", "robustness", "undersupplied")
+    assert main.n_instances == {20: 769, 40: 769, 80: 806}
+    assert (main.n_sequences, main.n_instances_secondary) == (1, 769)
+    assert (main.robustness_scale, main.workforce_factor) == (3, 0.55)
+    assert main.rq2_background_scale is None and main.sensitivity_instances is None
+    assert main.solver == pilot.solver
+    assert len(protocol.jobs(main)) == 10914
 
 
 @pytest.mark.parametrize("skip", list(FILLS))
