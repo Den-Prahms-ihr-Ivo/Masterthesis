@@ -21,7 +21,7 @@ horizon = 15         # T: number of perturbation steps.
 size_classes = [20, 40, 80]
 cells = ["main", "rq2", "robustness", "undersupplied"]
 
-n_instances_secondary = 5  # instances for robustness and undersupplied (at most the n = 40 count)
+n_instances_secondary = 10  # instances for robustness and undersupplied (at most the n = 40 count)
 n_sequences = 1      # N_Q per instance and RQ1 profile; the instance is the unit of analysis.
 
 lam = 2              # WQS quality cost per changed cell.
@@ -36,9 +36,9 @@ workforce_factor = 0.55   # largest tested phi with >= 80 % positive shortfall
 # sensitivity_instances (default: all main n = 40 instances).
 
 [n_instances]        # N_I per size class; the loader converts the keys to integers.
-20 = 10
-40 = 10
-80 = 10
+20 = 20
+40 = 20
+80 = 20
 
 [solver]
 time_limit = 600.0   # tau per stage: exposé §4.7 fixes 600 s, so the same as main.toml

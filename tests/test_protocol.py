@@ -137,12 +137,12 @@ def test_load_pilot_toml():
     assert p.alpha == Fraction(1)
     assert p.alpha_grid == (Fraction(1, 2), Fraction(2))
     assert p.lam_grid == (1, 4)
-    assert p.n_instances == {20: 10, 40: 10, 80: 10}
+    assert p.n_instances == {20: 20, 40: 20, 80: 20}
     assert all(isinstance(key, int) for key in p.n_instances)
     assert p.size_classes == (20, 40, 80)
     # calibrated 2026-11-20, so all four cells are piloted (NOTES 2026-11-20)
     assert p.cells == ("main", "rq2", "robustness", "undersupplied")
-    assert p.n_sequences == 1 and p.n_instances_secondary == 5
+    assert p.n_sequences == 1 and p.n_instances_secondary == 10
     assert p.robustness_scale == 3
     assert p.workforce_factor == 0.55
     assert p.rq2_background_scale is None  # left out -> None (default k = n/20)

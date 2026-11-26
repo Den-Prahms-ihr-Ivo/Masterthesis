@@ -359,7 +359,7 @@ def evaluate_h2(
     """Per size class and profile of cell "main": gini(hwf) - gini(sf), predicted < 0.
 
     Columns: size_class, profile, mean, lower, upper, n, verdict, and alongside (no
-    verdict) total_burden_dif and only if and sum_g_dif and only if (mean paired differences hwf - sf).
+    verdict) total_burden_diff and sum_g_diff (mean paired differences hwf - sf).
     """
     return _evaluate_h2(inst, hwf, sf, "gini", seed)
 
@@ -425,9 +425,9 @@ def burden_sensitivity(
 def required_instances(
     sd_diff: float, pooled_sd: float, fraction: float = 0.1, z: float = 1.96
 ) -> int:
-    """Calculate ceil((z * sd_dif and only if / half_width)^2).
+    """Calculate ceil((z * sd_diff / half_width)^2).
 
-    half_width = fraction * pooled_sd sets the precision target. sd_dif and only if is the
+    half_width = fraction * pooled_sd sets the precision target. sd_diff is the
     spread of the paired contrast itself and determines the sample size. These
     two standard deviations have different roles. With the defaults and equal
     SDs, the result is 385. Both SDs and fraction must be positive.
@@ -440,22 +440,25 @@ def required_instances(
 def precision_plan(
     pilot_inst: pd.DataFrame, fraction: float = 0.1, rq2: pd.DataFrame | None = None
 ) -> pd.DataFrame:
-    """Required N_I per contrast and size class from a pilot instance table (and, for
-    H3, the pilot's rq2_table).
+    """Required N_I per primary contrast and size class (exposé §4.7).
 
-    Contrasts: H1 gap and churn (their per-instance difference of differences), H2 per
-    profile, and with rq2 also H3: D per instance (averaged over its eligible_primary
-    sequences, as in evaluate_h3), pooled SD over the two arms' U_anchored and U_chained
-    (DESIGN.md 13.8: D is already a difference, so pool the arms' sum of U_t over
-    t = 6..15). A size class with main rows but no eligible RQ2 row gets an undefined
-    h3 row, so its "max" is undefined too. sd_dif and only if = sample SD (ddof = 1) of the per-instance contrast. For H1 that is
-    sd of (SF - QL)_pref - (SF - QL)_avail per instance: the same instances run both
-    profiles, so it includes their covariance and is NOT sqrt(2) times a per-profile
-    SD. pooled_sd =
-    sqrt((sd_a^2 + sd_b^2) / 2) of the two per-instance quantities whose difference the
-    contrast is (DESIGN.md 13.8): for H2 gini(hwf) and gini(sf); for H1 the arm
-    difference at "preference" and at "availability".
-    Contrast names: "h1_gap", "h1_churn", "h2_<profile>", "h3".
+    The exposé sizes each primary contrast on "the 95% interval of the paired
+    difference", with N_I set by the most demanding one, and says H1's difference
+    between profiles "is not separately sized". So the contrasts are paired arm
+    differences per instance:
+
+        h1_gap_<profile>    sum_g(SF) - sum_g(QL)    preference and availability,
+        h1_churn_<profile>  sum_C(QL) - sum_C(SF)    the two profiles H1 compares
+        h2_<profile>        gini(HWF) - gini(SF)     every profile
+        h3                  U_anchored - U_chained   = D, only if rq2 is given
+
+    sd_diff = sample SD (ddof = 1) of the per-instance paired difference; it sets the
+    sample size. pooled_sd = sqrt((sd_a^2 + sd_b^2) / 2) of the two per-instance arm
+    outcomes; it only sets the target half-width (DESIGN.md 13.8). For H3 those are
+    the arms' sums of U_t over t = 6..15 (D is already a difference), averaged within
+    instance over the eligible_primary sequences, as in evaluate_h3. A size class with
+    main rows but no eligible RQ2 row gets an undefined h3 row, so its "max" is
+    undefined too.
     Columns: size_class, contrast, sd_diff, pooled_sd, n_required.
     One extra row per size class with contrast "max": the N_I to plan with.
     """
@@ -465,17 +468,20 @@ def precision_plan(
     main = _main(pilot_inst)
     if main.empty:
         return pd.DataFrame(columns=columns)
-    h1_gap = _h1_pairs(main, SF, QL, "sum_g")
-    h1_churn = _h1_pairs(main, QL, SF, "sum_C")
     rows = []
     for size in sorted(main["size_class"].unique()):
         size_rows = []
-        for name, pairs in (("h1_gap", h1_gap), ("h1_churn", h1_churn)):
-            selected = pairs.loc[pairs["size_class"] == size]
-            size_rows.append(_precision_row(
-                size, name, selected["preference"], selected["availability"], fraction
-            ))
         size_data = main.loc[main["size_class"] == size]
+        for profile in ("preference", "availability"):
+            profile_data = size_data.loc[size_data["profile"] == profile]
+            gap = _arm_pairs(profile_data, SF, QL, "sum_g")
+            churn = _arm_pairs(profile_data, QL, SF, "sum_C")
+            size_rows.append(_precision_row(
+                size, f"h1_gap_{profile}", gap["a"], gap["b"], fraction
+            ))
+            size_rows.append(_precision_row(
+                size, f"h1_churn_{profile}", churn["a"], churn["b"], fraction
+            ))
         for profile in sorted(size_data["profile"].unique()):
             pairs = _arm_pairs(size_data.loc[size_data["profile"] == profile], HWF, SF, "gini")
             size_rows.append(_precision_row(

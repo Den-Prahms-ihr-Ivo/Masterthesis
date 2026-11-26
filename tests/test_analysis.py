@@ -434,7 +434,7 @@ def test_burden_agreement_reports_undefined_instances():
 
 
 def test_precision_plan_385():
-    """sd_dif and only if = pooled SD -> ceil(1.96^2 / 0.1^2) = ceil(384.16) = 385."""
+    """sd_diff = pooled SD -> ceil(1.96^2 / 0.1^2) = ceil(384.16) = 385."""
     assert analysis.required_instances(1.0, 1.0) == 385
     assert analysis.required_instances(2.0, 1.0) == 1537  # ceil(4 * 384.16)
     assert analysis.required_instances(1.0, 1.0, fraction=0.2) == 97  # ceil(96.04)
@@ -446,43 +446,58 @@ def test_required_instances_rejects_non_positive(args):
         analysis.required_instances(*args)
 
 
-def test_precision_plan_uses_difference_of_differences_sd():
-    """The sample-size calculation must use the spread of the paired contrast.
+def test_precision_plan_sizes_h1_on_the_paired_arm_difference_per_profile():
+    """Exposé §4.7: each primary contrast is sized on "the 95% interval of the paired
+    difference"; H1's difference between profiles "is not separately sized". So
+    h1_gap_preference is sd(sum_g(SF) - sum_g(QL)) over instances at "preference".
 
-    A large instance term appears in both profiles. It increases the pooled
-    SD but cancels when taking their difference. Using that pooled SD as the
-    contrast SD would therefore ask for far too many instances here.
+    A large instance term common to both arms raises each arm's SD (and so the pooled
+    SD, the target half-width) but cancels in the paired difference, so N_I is small.
     """
     inst = planted_instance_table(40, {}, SD, seed=0)
     common = np.random.default_rng(9).normal(0.0, 10.0, 40)
-    rows = (inst["arm"] == "SF-chained") & inst["profile"].isin(["preference", "availability"])
+    rows = inst["arm"].isin(["SF-chained", "QL-chained"]) & (inst["profile"] == "preference")
     inst.loc[rows, "sum_g"] += common[inst.loc[rows, "instance"].to_numpy()]
 
     plan = analysis.precision_plan(inst)
-    gap = plan[plan["contrast"] == "h1_gap"].iloc[0]
+    gap = plan[plan["contrast"] == "h1_gap_preference"].iloc[0]
 
-    diff = analysis.paired_differences(inst, "SF-chained", "QL-chained", "sum_g")
-    wide = diff.pivot_table(index="instance", columns="profile", values="diff")
-    did = wide["preference"] - wide["availability"]
-    per_profile = math.sqrt((wide["preference"].std() ** 2 + wide["availability"].std() ** 2) / 2)
-
-    assert gap["sd_diff"] == pytest.approx(did.std(ddof=1))
-    assert gap["pooled_sd"] == pytest.approx(per_profile)
-    assert gap["sd_diff"] < gap["pooled_sd"] / 5  # the covariance between profiles counts
+    pref = inst[inst["profile"] == "preference"]
+    sf = pref[pref["arm"] == "SF-chained"].set_index("instance")["sum_g"]
+    ql = pref[pref["arm"] == "QL-chained"].set_index("instance")["sum_g"]
+    assert gap["sd_diff"] == pytest.approx((sf - ql).std(ddof=1))
+    assert gap["pooled_sd"] == pytest.approx(math.sqrt((sf.var() + ql.var()) / 2))
+    assert gap["sd_diff"] < gap["pooled_sd"] / 5
     assert gap["n_required"] == analysis.required_instances(gap["sd_diff"], gap["pooled_sd"])
     assert gap["n_required"] < 50
 
 
+def test_precision_plan_churn_contrast_is_ql_minus_sf():
+    inst = planted_instance_table(30, {}, SD, seed=2)
+
+    plan = analysis.precision_plan(inst)
+    churn = plan[plan["contrast"] == "h1_churn_availability"].iloc[0]
+
+    avail = inst[inst["profile"] == "availability"]
+    ql = avail[avail["arm"] == "QL-chained"].set_index("instance")["sum_C"]
+    sf = avail[avail["arm"] == "SF-chained"].set_index("instance")["sum_C"]
+    assert churn["sd_diff"] == pytest.approx((ql - sf).std(ddof=1))
+    assert churn["pooled_sd"] == pytest.approx(math.sqrt((ql.var() + sf.var()) / 2))
+
+
 def test_precision_plan_takes_the_most_demanding_contrast():
     """One row per contrast and size class, n_required from the table's own SDs, and the
-    "max" row is the largest of them.
+    "max" row is the largest of them. No row sizes the H1 profile difference.
     """
     inst = planted_instance_table(30, {"h1_gap": 1.0}, SD, seed=0)
 
     plan = analysis.precision_plan(inst)
 
-    contrasts = set(plan["contrast"])
-    assert {"h1_gap", "h1_churn", "max"} | {f"h2_{p}" for p in PROFILES} == contrasts
+    expected = (
+        {f"h1_{c}_{p}" for c in ("gap", "churn") for p in ("preference", "availability")}
+        | {f"h2_{p}" for p in PROFILES} | {"max"}
+    )
+    assert set(plan["contrast"]) == expected
     real = plan[plan["contrast"] != "max"]
     for row in real.itertuples():
         assert row.n_required == analysis.required_instances(row.sd_diff, row.pooled_sd)
