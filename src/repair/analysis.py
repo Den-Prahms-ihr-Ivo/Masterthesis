@@ -503,6 +503,318 @@ def precision_plan(
     return pd.DataFrame(rows, columns=columns)
 
 
+# Secondary and descriptive tables (exposé §4.3-4.7, Table A2)
+#
+# None of these carries a verdict: exposé §4.7 makes H1-H3 the only primary
+# contrasts ("All other comparisons are secondary"). Intervals use the same seeded
+# bootstrap over base instances as the hypotheses, so they are comparable.
+
+QO = "QO"
+
+# Paired arm contrasts behind H1 and H2, for cells that have only one profile
+# (robustness, undersupplied), where H1's profile difference cannot be formed.
+# name -> (arm_a, arm_b, metric); the contrast is arm_a - arm_b per instance.
+ARM_CONTRASTS = {
+    "sf_ql_gap": (SF, QL, "sum_g"),
+    "ql_sf_churn": (QL, SF, "sum_C"),
+    "hwf_sf_gini": (HWF, SF, "gini"),
+}
+
+# Outcomes summarised per arm in the descriptive tables
+ARM_OUTCOMES = ("sum_g", "sum_C", "gini", "total_burden", "binding_rate")
+
+
+def arm_contrasts(inst: pd.DataFrame, cell: str, seed: int = 0) -> pd.DataFrame:
+    """The ARM_CONTRASTS of one cell, per size class and profile.
+
+    For hwf_sf_gini, total_burden_diff and sum_g_diff are given alongside (the mean
+    paired HWF - SF difference), as in evaluate_h2. Columns: cell, size_class,
+    profile, contrast, mean, lower, upper, n, total_burden_diff, sum_g_diff.
+    """
+    columns = [
+        "cell", "size_class", "profile", "contrast", "mean", "lower", "upper", "n",
+        "total_burden_diff", "sum_g_diff",
+    ]
+    selected = inst if inst.empty else inst.loc[inst["cell"] == cell]
+    if selected.empty:
+        return pd.DataFrame(columns=columns)
+    rows = []
+    for (size, profile), group in selected.groupby(
+        ["size_class", "profile"], sort=True, observed=True
+    ):
+        for name, (arm_a, arm_b, metric) in ARM_CONTRASTS.items():
+            pairs = _arm_pairs(group, arm_a, arm_b, metric)
+            row = {
+                "cell": cell, "size_class": size, "profile": profile, "contrast": name,
+                **_interval(pairs["a"] - pairs["b"], seed),
+                "total_burden_diff": np.nan, "sum_g_diff": np.nan,
+            }
+            if name == "hwf_sf_gini":
+                for alongside in ("total_burden", "sum_g"):
+                    extra = _arm_pairs(group, arm_a, arm_b, alongside)
+                    if not extra.empty:
+                        row[f"{alongside}_diff"] = float((extra["a"] - extra["b"]).mean())
+            rows.append(row)
+    return pd.DataFrame(rows, columns=columns)
+
+
+def robustness_contrasts(inst: pd.DataFrame, seed: int = 0) -> pd.DataFrame:
+    """Robustness cell (exposé §4.4): the ARM_CONTRASTS with independently drawn
+    targets, next to the same contrasts in the main n = 40 balanced cell.
+
+    Columns: those of arm_contrasts for cell "robustness", plus main_mean,
+    main_lower, main_upper, main_n from cell "main" at the same size and profile.
+    """
+    robust = arm_contrasts(inst, "robustness", seed)
+    main = arm_contrasts(inst, "main", seed)
+    columns = [*robust.columns, "main_mean", "main_lower", "main_upper", "main_n"]
+    if robust.empty:
+        return pd.DataFrame(columns=columns)
+    reference = main.loc[:, ["size_class", "profile", "contrast", "mean", "lower", "upper", "n"]]
+    reference = reference.rename(columns={
+        "mean": "main_mean", "lower": "main_lower", "upper": "main_upper", "n": "main_n",
+    })
+    merged = robust.merge(reference, on=["size_class", "profile", "contrast"], how="left")
+    return merged.loc[:, columns]
+
+
+def arm_summary(inst: pd.DataFrame, cell: str) -> pd.DataFrame:
+    """Mean ARM_OUTCOMES per size class, profile and arm of one cell (descriptive).
+
+    Columns: cell, size_class, profile, arm, n (instances), then one column per outcome.
+    """
+    columns = ["cell", "size_class", "profile", "arm", "n", *ARM_OUTCOMES]
+    selected = inst if inst.empty else inst.loc[inst["cell"] == cell].copy()
+    if selected.empty:
+        return pd.DataFrame(columns=columns)
+    selected[list(ARM_OUTCOMES)] = selected[list(ARM_OUTCOMES)].astype(float)
+    grouped = selected.groupby(["size_class", "profile", "arm"], sort=True, observed=True)
+    summary = grouped[list(ARM_OUTCOMES)].mean()
+    summary["n"] = grouped.size()
+    summary = summary.reset_index()
+    summary.insert(0, "cell", cell)
+    return summary.loc[:, columns]
+
+
+def sensitivity_grid(
+    inst: pd.DataFrame, size_class: int = 40, profile: str = "balanced", seed: int = 0
+) -> pd.DataFrame:
+    """Sensitivity arms (exposé §4.5): every arm of the main n = 40 balanced jobs.
+
+    One row per arm and outcome: arm_mean, and for every arm except SF the paired
+    difference arm - SF with its interval (diff_mean, lower, upper, n). The WQS and
+    HWF grid arms (lam in lam_grid, alpha in alpha_grid) run on these sequences only,
+    so all settings are compared on identical inputs.
+    Columns: arm, outcome, arm_mean, diff_mean, lower, upper, n.
+    """
+    columns = ["arm", "outcome", "arm_mean", "diff_mean", "lower", "upper", "n"]
+    if inst.empty:
+        return pd.DataFrame(columns=columns)
+    selected = inst.loc[
+        (inst["cell"] == "main")
+        & (inst["size_class"] == size_class)
+        & (inst["profile"] == profile)
+    ]
+    if selected.empty:
+        return pd.DataFrame(columns=columns)
+    rows = []
+    for arm in sorted(selected["arm"].unique(), key=_arm_order):
+        for outcome in ARM_OUTCOMES:
+            values = selected.loc[selected["arm"] == arm, outcome].astype(float).dropna()
+            row = {
+                "arm": arm, "outcome": outcome,
+                "arm_mean": float(values.mean()) if len(values) else np.nan,
+                "diff_mean": np.nan, "lower": np.nan, "upper": np.nan, "n": len(values),
+            }
+            if arm != SF:
+                pairs = _arm_pairs(selected, arm, SF, outcome)
+                interval = _interval(pairs["a"] - pairs["b"], seed)
+                row.update({
+                    "diff_mean": interval["mean"], "lower": interval["lower"],
+                    "upper": interval["upper"], "n": interval["n"],
+                })
+            rows.append(row)
+    return pd.DataFrame(rows, columns=columns)
+
+
+def binding_rates(inst: pd.DataFrame) -> pd.DataFrame:
+    """Mean binding rate per cell, size class, profile and arm (exposé §4.4).
+
+    S0-targeted events can bind more often for arms that stay close to S0, so the
+    rate is reported per arm. Averaged over instances (each already a mean over its
+    sequences). Columns: cell, size_class, profile, arm, mean_binding_rate, n.
+    """
+    columns = ["cell", "size_class", "profile", "arm", "mean_binding_rate", "n"]
+    if inst.empty:
+        return pd.DataFrame(columns=columns)
+    selected = inst.copy()
+    selected["binding_rate"] = selected["binding_rate"].astype(float)
+    grouped = selected.groupby(["cell", "size_class", "profile", "arm"], sort=True, observed=True)
+    table = grouped["binding_rate"].agg(mean_binding_rate="mean", n="count").reset_index()
+    return table.loc[:, columns]
+
+
+def acceptance_summary(acceptance: pd.DataFrame) -> pd.DataFrame:
+    """Instance acceptance per size class and supply (exposé §4.3), from acceptance.csv.
+
+    Columns: size_class, under_supplied, n, mean_draws, max_draws, rejected,
+    replaced_share, s0_certified_share, lambda0_positive_share, lambda0_min,
+    lambda0_median, lambda0_max. Lambda*_0 is 0 by construction in the main classes;
+    in the under-supplied class it is the unavoidable initial shortfall.
+    """
+    columns = [
+        "size_class", "under_supplied", "n", "mean_draws", "max_draws", "rejected",
+        "replaced_share", "s0_certified_share", "lambda0_positive_share", "lambda0_min",
+        "lambda0_median", "lambda0_max",
+    ]
+    if acceptance.empty:
+        return pd.DataFrame(columns=columns)
+    data = _acceptance_types(acceptance)
+    rows = []
+    for (size, under), group in data.groupby(["size_class", "under_supplied"], sort=True):
+        lam0 = group["lambda_star_0"]
+        rows.append({
+            "size_class": size, "under_supplied": under, "n": len(group),
+            "mean_draws": float(group["draws"].mean()), "max_draws": int(group["draws"].max()),
+            "rejected": int(group["rejected"].sum()),
+            "replaced_share": float(group["replaced"].mean()),
+            "s0_certified_share": float(group["s0_certified"].mean()),
+            "lambda0_positive_share": float((lam0 > 0).mean()),
+            "lambda0_min": float(lam0.min()), "lambda0_median": float(lam0.median()),
+            "lambda0_max": float(lam0.max()),
+        })
+    return pd.DataFrame(rows, columns=columns)
+
+
+def lambda0_distribution(acceptance: pd.DataFrame) -> pd.DataFrame:
+    """Distribution of Lambda*_0 in the under-supplied class (exposé §4.3).
+
+    Columns: size_class, lambda_star_0, count, share (within size class).
+    """
+    columns = ["size_class", "lambda_star_0", "count", "share"]
+    if acceptance.empty:
+        return pd.DataFrame(columns=columns)
+    data = _acceptance_types(acceptance)
+    data = data.loc[data["under_supplied"]]
+    if data.empty:
+        return pd.DataFrame(columns=columns)
+    counts = data.groupby(["size_class", "lambda_star_0"], sort=True).size().rename("count")
+    table = counts.reset_index()
+    table["share"] = table["count"] / table.groupby("size_class")["count"].transform("sum")
+    return table.loc[:, columns]
+
+
+def fallback_rates(results: Iterable[SequenceResult]) -> pd.DataFrame:
+    """How often an event needed the fallback rule (exposé §4.4; DESIGN.md 13.9).
+
+    Counts every event of every stored sequence that has a fallback flag (P1
+    DemandChange, P2 AvailabilityRemoval, P3 PreferenceChange), per cell, size class,
+    profile and event type. Columns: cell, size_class, profile, event, n_events,
+    n_fallback, fallback_share.
+    """
+    columns = ["cell", "size_class", "profile", "event", "n_events", "n_fallback", "fallback_share"]
+    counts: dict[tuple, list[int]] = {}
+    for result in results:
+        profile = _enum_value(result.sequence.profile)
+        for event in result.sequence.events:
+            if not hasattr(event, "fallback"):
+                continue
+            key = (result.cell, result.instance.meta.size_class, profile, type(event).__name__)
+            entry = counts.setdefault(key, [0, 0])
+            entry[0] += 1
+            entry[1] += bool(event.fallback)
+    rows = [
+        {
+            "cell": cell, "size_class": size, "profile": profile, "event": event,
+            "n_events": total, "n_fallback": flagged, "fallback_share": flagged / total,
+        }
+        for (cell, size, profile, event), (total, flagged) in sorted(counts.items())
+    ]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def rq2_exploratory(rq2: pd.DataFrame, seed: int = 0) -> pd.DataFrame:
+    """Exploratory RQ2 measures per size class (Table A2, marked E). No verdicts.
+
+    Averaged within instance over eligible_primary sequences first, like evaluate_h3.
+    D_pre: mean with interval. delta_u_6: mean. P (persistence P_1,6): mean over the
+    instances where it is defined, with n_p_defined / n_p_undefined. lock_in: share
+    and count of sequences with the lock-in indicator (never "path dependence").
+    Columns: size_class, n, d_pre_mean, d_pre_lower, d_pre_upper, delta_u_6_mean,
+    p_mean, n_p_defined, n_p_undefined, lock_in_share, lock_in_count.
+    """
+    columns = [
+        "size_class", "n", "d_pre_mean", "d_pre_lower", "d_pre_upper", "delta_u_6_mean",
+        "p_mean", "n_p_defined", "n_p_undefined", "lock_in_share", "lock_in_count",
+    ]
+    if rq2.empty:
+        return pd.DataFrame(columns=columns)
+    selected = rq2.loc[rq2["eligible_primary"].eq(True)].copy()
+    if selected.empty:
+        return pd.DataFrame(columns=columns)
+    for column in ("D_pre", "delta_u_6", "P"):
+        selected[column] = selected[column].astype(float)
+    selected["lock_in"] = selected["lock_in"].map(_as_bool)
+    rows = []
+    for size, group in selected.groupby("size_class", sort=True, observed=True):
+        per_instance = group.groupby("instance", sort=True)[["D_pre", "delta_u_6", "P"]].mean()
+        interval = _interval(per_instance["D_pre"], seed)
+        rows.append({
+            "size_class": size, "n": interval["n"],
+            "d_pre_mean": interval["mean"], "d_pre_lower": interval["lower"],
+            "d_pre_upper": interval["upper"],
+            "delta_u_6_mean": float(per_instance["delta_u_6"].mean()),
+            "p_mean": float(per_instance["P"].mean()) if per_instance["P"].notna().any() else np.nan,
+            "n_p_defined": int(per_instance["P"].notna().sum()),
+            "n_p_undefined": int(per_instance["P"].isna().sum()),
+            "lock_in_share": float(group["lock_in"].mean()),
+            "lock_in_count": int(group["lock_in"].sum()),
+        })
+    return pd.DataFrame(rows, columns=columns)
+
+
+def _interval(values, seed: int) -> dict:
+    """Mean and bootstrap interval without a verdict (secondary results)."""
+    data = pd.Series(values, dtype=float).dropna().to_numpy()
+    if data.size == 0:
+        return {"mean": np.nan, "lower": np.nan, "upper": np.nan, "n": 0}
+    mean, lower, upper = bootstrap_ci(data, seed=seed)
+    return {"mean": mean, "lower": lower, "upper": upper, "n": int(data.size)}
+
+
+def _as_bool(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value) if pd.notna(value) else False
+
+
+def _acceptance_types(acceptance: pd.DataFrame) -> pd.DataFrame:
+    """acceptance.csv with booleans and numbers parsed (CSV gives strings or objects)."""
+    data = acceptance.copy()
+    for column in ("under_supplied", "replaced", "s0_certified"):
+        data[column] = data[column].map(_as_bool)
+    for column in ("size_class", "draws", "rejected"):
+        data[column] = data[column].astype(int)
+    data["lambda_star_0"] = data["lambda_star_0"].astype(float)
+    return data
+
+
+def _arm_order(arm: str) -> tuple:
+    """SF, QL, QO first, then WQS by lam, then HWF by alpha (readable table order)."""
+    fixed = {SF: (0, 0.0), QL: (1, 0.0), QO: (2, 0.0)}
+    if arm in fixed:
+        return fixed[arm]
+    for prefix, rank in (("WQS-chained-l", 3), ("HWF-chained-a", 4)):
+        if arm.startswith(prefix):
+            value = arm[len(prefix):]
+            numerator, _, denominator = value.partition("/")
+            try:
+                return (rank, float(numerator) / float(denominator or 1))
+            except ValueError:
+                break
+    return (5, 0.0)
+
+
 # Shared calculations
 
 

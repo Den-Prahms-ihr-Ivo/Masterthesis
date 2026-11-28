@@ -4,12 +4,16 @@ Run from the project root, with src on the import path:
     python scripts/analyse.py results/main --out results/main/analysis
 
 I use the saved schedules to calculate the tables again, without calling
-the solver. TABLES below lists the ten output files. Empty tables still get
-their headers. Figures are not produced by this script yet.
+the solver. TABLES below lists the output files. Empty tables still get
+their headers. The acceptance tables read acceptance.csv in the results folder
+(written by make_instances.py); without it they stay empty. Figures come from
+scripts/figures.py, which reads only these CSV files.
 """
 
 import csv
 import argparse
+
+import pandas as pd
 
 from fractions import Fraction
 from pathlib import Path
@@ -28,6 +32,16 @@ TABLES = {
     "h3.csv": "analysis.evaluate_h3",
     "burden_agreement.csv": "analysis.burden_sensitivity()['agreement']",
     "burden_h2_cells.csv": "analysis.burden_sensitivity()['h2_cells']",
+    # secondary and descriptive tables (no verdicts; exposé §4.3-4.7, Table A2)
+    "robustness.csv": "analysis.robustness_contrasts: robustness cell next to main n = 40",
+    "undersupplied_contrasts.csv": "analysis.arm_contrasts for the under-supplied cell",
+    "undersupplied_arms.csv": "analysis.arm_summary for the under-supplied cell",
+    "sensitivity.csv": "analysis.sensitivity_grid: every arm of main n = 40 balanced vs SF",
+    "binding_rates.csv": "analysis.binding_rates per cell, size, profile and arm",
+    "acceptance_summary.csv": "analysis.acceptance_summary of acceptance.csv",
+    "lambda0_distribution.csv": "analysis.lambda0_distribution (under-supplied class)",
+    "fallback.csv": "analysis.fallback_rates over all stored events",
+    "rq2_exploratory.csv": "analysis.rq2_exploratory: D_pre, persistence, lock-in share",
 }
 
 
@@ -48,6 +62,11 @@ def write_tables(results: Path, out: Path) -> list[Path]:
 
     sensitivity = analysis.burden_sensitivity(instances)
 
+    acceptance_path = results / "acceptance.csv"
+    acceptance = (
+        pd.read_csv(acceptance_path) if acceptance_path.exists() else pd.DataFrame()
+    )
+
     # Compute everything before writing, so a calculation failure does not
     # leave a mixture of newly generated and old tables.
     tables = {
@@ -60,6 +79,15 @@ def write_tables(results: Path, out: Path) -> list[Path]:
         "h3.csv": analysis.evaluate_h3(rq2),
         "burden_agreement.csv": sensitivity["agreement"],
         "burden_h2_cells.csv": sensitivity["h2_cells"],
+        "robustness.csv": analysis.robustness_contrasts(instances),
+        "undersupplied_contrasts.csv": analysis.arm_contrasts(instances, "undersupplied"),
+        "undersupplied_arms.csv": analysis.arm_summary(instances, "undersupplied"),
+        "sensitivity.csv": analysis.sensitivity_grid(instances),
+        "binding_rates.csv": analysis.binding_rates(instances),
+        "acceptance_summary.csv": analysis.acceptance_summary(acceptance),
+        "lambda0_distribution.csv": analysis.lambda0_distribution(acceptance),
+        "fallback.csv": analysis.fallback_rates(stored),
+        "rq2_exploratory.csv": analysis.rq2_exploratory(rq2),
     }
 
     step_columns = (
