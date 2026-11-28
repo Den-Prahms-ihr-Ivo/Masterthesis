@@ -409,3 +409,63 @@ tables: H1, H2 (with total burden), H3, the step-by-step gap and churn per
 arm (main, n = 40), and the sensitivity grid. PDF for the thesis, PNG to look
 at. matplotlib is an optional extra ("figures"), so the packages the runs
 used are unchanged in uv.lock (only new packages were added).
+
+
+
+## 2026-11-28 Main results (analyse.py at tag analysis-plan)
+
+analyse.py ran once on results/main with the code tagged analysis-plan.
+All tables have n = 769 / 769 / 806 instances (n = 20 / 40 / 80), no missing values.
+
+**H1: supported at every size class (both parts).**
+The SF-QL quality-gap difference is larger with the preference profile than
+with the availability profile: +222 (n = 20), +462 (n = 40), +1035 (n = 80),
+all CIs far from 0. The QL-SF churn difference is also larger with preference:
++0.029, +0.031, +0.033. SF's quality gap is 1.9 to 2.4 % of the benchmark
+quality with availability events and 3.6 to 4.4 % with preference events.
+Note: QL's gap is 0 by construction, so "SF has a larger gap than QL" is
+always true. The real content of H1 is the difference between the profiles,
+and that is what the verdict tests.
+
+**H2: supported in all 9 cells (3 sizes x 3 profiles).**
+HWF lowers the terminal Gini compared with SF by 0.014 to 0.055. The effect is
+smaller with preference events and at n = 80. It costs almost nothing:
+total burden changes by at most 0.025 repairs per volunteer, and the quality
+gap changes by -2.5 to +9.4, compared with SF's gap of 244 to 2254.
+With changed-cell burden instead of affected repairs, all 9 cells are
+still supported (Gini -0.012 to -0.051). The two burden counts rank
+volunteers alike (Spearman 0.86 to 0.998).
+
+**H3: supported at every size class.**
+Anchored SF keeps more quality after the restoration than chained SF:
+D = 26.6 (n = 20), 26.7 (n = 40), 28.5 (n = 80), CIs about +-1.2.
+This is statistically clear but small in practice: 0.08 to 0.31 % of the
+accumulated quality over t = 6..15.
+
+**Achieved precision.** For the paired contrasts the CI half-width is 0.097
+to 0.100 pooled SDs for gap and churn (the target was 0.1) and 0.033 to 0.052
+for Gini. For H3 it is 0.07 SD of D (with the pre-registered pooled SD of the
+quality levels it is below 0.002, which says little, see 2026-11-26).
+
+**Secondary results.**
+- Robustness cell (events not aimed at S0): same signs. SF-QL gap 614 (main
+  749), QL-SF churn 0.039 (main 0.040), HWF-SF Gini -0.055 (main -0.049).
+- Under-supplied cell: same signs. The churn contrast is about twice as large
+  (0.094). HWF costs more here: +0.18 total burden and +23 quality gap
+  (SF-QL gap 541).
+- Sensitivity grid (n = 40, balanced): WQS moves from QL towards SF as lam
+  grows (Gini vs SF -0.095, -0.052, -0.014 for lam 1, 2, 4). HWF lowers the
+  Gini more as alpha grows (-0.026, -0.049, -0.067 for alpha 1/2, 1, 2); the
+  quality cost stays small and does not grow steadily with alpha.
+- Binding rates: SF and HWF are bound slightly more often than QL and QO at
+  n = 20 (0.70 vs 0.67 with availability), the S0-targeting effect of §4.4. The
+  difference disappears at n = 80.
+- RQ2 exploratory: D before restoration is small but positive (0.17 to 0.29).
+  Persistence P_1,6 is 0.98 to 1.0. The lock-in indicator holds in 92 to 97 %
+  of sequences. Descriptive only.
+- Acceptance: main classes needed at most 3 draws (102 rejections at n = 20,
+  5 at n = 40, 0 at n = 80), no reserve seeds, every S0 certified.
+  Under-supplied: Lambda*_0 > 0 in 91 % of instances, median 8, max 63.
+- Fallback: P1 demand events needed the fallback in 9 to 15 % of cases at
+  n = 80 and in 19 % in the robustness cell; almost never elsewhere. P2 and P3
+  never needed it. To mention under threats to validity.
